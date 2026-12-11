@@ -1,0 +1,23 @@
+# Toolchains, intermediate files, APKs and their signatures
+/.cache/
+/build/
+*.apk
+*.idsig
+*.dex
+*.so
+
+# Local models and signing material
+*.gguf
+*.gguf.*
+*.keystore
+*.jks
+*.p12
+*.pem
+/.env
+/.env.*
+
+# Local test captures and IDE state
+*.pftrace
+*.log
+/.idea/
+/.vscode/
