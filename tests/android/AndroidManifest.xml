@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.rodin.mt.bench" android:versionCode="1" android:versionName="0.1.0">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36" />
+    <uses-permission android:name="dev.rodin.mt.TRANSLATE" />
+    <queries><package android:name="dev.rodin.mt" /></queries>
+    <instrumentation android:name=".ServiceSmoke" android:targetPackage="dev.rodin.mt.bench" />
     <application android:allowBackup="false">
         <activity android:name=".PasteProbe" android:label="Rodin clipboard test" android:exported="true" android:permission="android.permission.DUMP" />
     </application>

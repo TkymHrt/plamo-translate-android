@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 
 final class StreamingText {
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+(?:['’\\-][\\p{L}\\p{N}]+)*(?=\\s|[,.!?;:…])");
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}\\p{M}]+(?:['’\\-][\\p{L}\\p{N}\\p{M}]+)*(?=\\s|\\p{P})");
     private StreamingText() {}
 
     static String decodePrefix(byte[] bytes) {
@@ -16,14 +16,15 @@ final class StreamingText {
         return state.isError() ? "" : decoded.flip().toString();
     }
 
-    static boolean readable(String text, boolean toJapanese) {
-        if (toJapanese) {
-            return text.codePoints().filter(cp -> {
-                var script = Character.UnicodeScript.of(cp);
-                return script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA
-                        || script == Character.UnicodeScript.KATAKANA;
-            }).limit(6).count() >= 6;
-        }
+    static boolean readable(String text) {
+        // Scripts without regular word separators should not wait for three spaces.
+        if (text.codePoints().filter(cp -> {
+            switch (Character.UnicodeScript.of(cp)) {
+                case HAN: case HIRAGANA: case KATAKANA: case THAI: case KHMER: case MYANMAR:
+                    return Character.isLetter(cp);
+                default: return false;
+            }
+        }).limit(6).count() >= 6) return true;
         var words = WORD.matcher(text);
         return words.find() && words.find() && words.find();
     }

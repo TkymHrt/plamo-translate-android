@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.rodin.mt" android:versionCode="3" android:versionName="0.2.1">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36" />
-    <application android:label="端末翻訳" android:theme="@style/RodinTheme"
+    <permission android:name="dev.rodin.mt.TRANSLATE" android:protectionLevel="signature" />
+    <application android:label="端末翻訳" android:theme="@style/RodinTheme" android:icon="@drawable/launcher"
         android:allowBackup="false" android:extractNativeLibs="false" android:supportsRtl="true">
+        <service android:name=".TranslationService" android:exported="true" android:permission="dev.rodin.mt.TRANSLATE" />
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
     </application>

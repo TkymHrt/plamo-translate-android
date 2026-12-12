@@ -18,9 +18,11 @@ import java.util.function.IntConsumer;
 /** The only accepted checkpoint; the private filename is stable across app upgrades. */
 public final class Model {
     public static final String DOWNLOAD_NAME = "plamo-3-translate-0.8b-Q4_K_M.gguf";
+    static final String DOWNLOAD_PAGE = "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/blob/"
+            + "437115d67f543bcf630eac1cdc0735f8cdee4b2e/" + DOWNLOAD_NAME;
     private static final String FILENAME = "plamo.gguf";
     private static final long SIZE = 573126848L;
-    private static final String SHA256 = "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6";
+    static final String SHA256 = "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6";
     private Model() {}
 
     public static File file(Context context) { return new File(context.getFilesDir(), FILENAME); }

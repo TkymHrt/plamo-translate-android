@@ -1,24 +1,31 @@
 package dev.rodin.mt;
 
+import android.app.Dialog;
+
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Small, system-font-friendly design palette for the translation Activity. */
 final class AppUi {
+    static final int PANEL_RADIUS = 22;
+    static final int PANEL_INSET = 6;
+    static final int CONTENT_INSET = 18 - PANEL_INSET;
     enum Emphasis { PRIMARY, OUTLINED, QUIET }
     final Context context;
     final boolean dark;
-    final int page, surface, field, ink, muted, accent, onAccent, soft, outline, stroke, danger, ripple;
+    final int page, surface, ink, muted, accent, onAccent, soft, stroke, danger, ripple;
     private final float density;
 
     AppUi(Context context) {
@@ -26,18 +33,16 @@ final class AppUi {
         density = context.getResources().getDisplayMetrics().density;
         dark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        page = color("F2F6F4", "111A17");
-        surface = color("FFFFFF", "1B2723");
-        field = color("F9FBFA", "15211C");
-        ink = color("162C23", "E6F2EB");
-        muted = color("485F54", "B4C9BE");
-        accent = color("185D45", "A5DDC0");
-        onAccent = color("FFFFFF", "102E22");
-        soft = color("E5F3EA", "283E34");
-        outline = color("73877D", "768F83");
-        stroke = color("D7E4DC", "3A5146");
-        danger = color("912F32", "FFB5B3");
-        ripple = Color.parseColor(dark ? "#28D9F9E8" : "#24244C39");
+        page = color("F5F6FB", "10111A");
+        surface = color("FFFFFF", "1C1E2B");
+        ink = color("191C33", "F3F2FF");
+        muted = color("60647A", "B3B6CC");
+        accent = color("5147CB", "BBB6FF");
+        onAccent = color("FFFFFF", "231B66");
+        soft = color("EAE9FF", "282647");
+        stroke = color("DFE1EF", "33364B");
+        danger = color("AD2934", "FFB5B3");
+        ripple = Color.parseColor(dark ? "#30DEDCFF" : "#225147CB");
     }
 
     private int color(String day, String night) { return Color.parseColor("#" + (dark ? night : day)); }
@@ -64,11 +69,68 @@ final class AppUi {
         parent.addView(view, params);
     }
 
-    void rule(LinearLayout parent) {
-        View rule = new View(context);
-        rule.setBackgroundColor(stroke);
-        rule.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        parent.addView(rule, new LinearLayout.LayoutParams(-1, dp(1)));
+    LinearLayout row() {
+        var row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    void expand(LinearLayout parent, View view) {
+        parent.addView(view, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    Dialog screen(String title, View content) {
+        var dialog = new Dialog(context, dark ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar);
+        dialog.getWindow().setDecorFitsSystemWindows(false);
+        var root = column();
+        root.setBackgroundColor(surface);
+        root.setFocusableInTouchMode(true);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            var inset = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.ime());
+            view.setPadding(inset.left + dp(16), inset.top + dp(8), inset.right + dp(16), inset.bottom);
+            return insets;
+        });
+        var header = row();
+        expand(header, heading(title, 20));
+        var close = iconButton(R.drawable.ic_clear, "閉じる");
+        close.setOnClickListener(v -> dialog.dismiss());
+        header.addView(close);
+        append(root, header, 0);
+        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        dialog.setContentView(root);
+        root.requestFocus();
+        return dialog;
+    }
+
+    Drawable icon(int id, int size, int tint) {
+        var drawable = context.getDrawable(id).mutate();
+        drawable.setTint(tint);
+        drawable.setBounds(0, 0, dp(size), dp(size));
+        return drawable;
+    }
+
+    Button iconButton(int id, String description) {
+        var button = button("", Emphasis.QUIET);
+        button.setContentDescription(description);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null, shape(Color.WHITE, 24, 0)));
+        button.setCompoundDrawables(icon(id, 24, ink), null, null, null);
+        pad(button, 12, 12);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return button;
+    }
+
+    Button action(int id, String label) {
+        Button button = button(label, Emphasis.QUIET);
+        // Equal insets and concentric corners keep the pressed state parallel to the panel.
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), null,
+                shape(Color.WHITE, PANEL_RADIUS - PANEL_INSET, 0)));
+        button.setCompoundDrawables(icon(id, 19, accent), null, null, null);
+        button.setCompoundDrawablePadding(dp(6));
+        button.setTextSize(14);
+        pad(button, CONTENT_INSET, 6);
+        return button;
     }
 
     TextView text(String value, int sp, int color) {
@@ -95,24 +157,20 @@ final class AppUi {
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
-        button.setMinHeight(dp(52));
-        button.setMinimumHeight(dp(52));
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
         button.setGravity(Gravity.CENTER);
         button.setStateListAnimator(null);
-        style(button, emphasis);
-        return button;
-    }
-
-    void style(Button button, Emphasis emphasis) {
         boolean primary = emphasis == Emphasis.PRIMARY;
         boolean outlined = emphasis == Emphasis.OUTLINED;
         int[][] states = { {-android.R.attr.state_enabled}, {} };
         button.setTextColor(new ColorStateList(states, new int[] { muted, primary ? onAccent : accent }));
         var background = new android.graphics.drawable.StateListDrawable();
-        background.addState(states[0], shape(soft, 12, outlined ? outline : 0));
+        background.addState(states[0], shape(stroke, 18, 0));
         background.addState(states[1], shape(primary ? accent : outlined ? surface : Color.TRANSPARENT,
-                12, outlined ? outline : 0));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), background, shape(Color.WHITE, 12, 0)));
+                18, outlined ? stroke : 0));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), background, shape(Color.WHITE, 18, 0)));
         pad(button, 14, 8);
+        return button;
     }
 }

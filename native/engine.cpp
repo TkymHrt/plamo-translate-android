@@ -4,6 +4,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -15,9 +16,8 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int kThreads = 4;
-constexpr int kContext = 1536;
-constexpr int kMaxPrompt = 896;
-constexpr int kMaxOutput = 512;
+constexpr int kContext = 4096;
+constexpr int kBatch = 256;
 
 struct Session {
     // Destroy the context (including its backend's pool reference) before the pool and model.
@@ -109,8 +109,8 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_rodin_mt_Native_open(JNIEnv *env, jc
         if (!session->model) throw std::runtime_error("model load failed");
         auto params = llama_context_default_params();
         params.n_ctx = kContext;
-        params.n_batch = kMaxPrompt;
-        params.n_ubatch = 256;
+        params.n_batch = kBatch;
+        params.n_ubatch = kBatch;
         params.n_threads = kThreads;
         params.n_threads_batch = kThreads;
         params.no_perf = true;
@@ -124,8 +124,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_rodin_mt_Native_close(JNIEnv *, jclas
     delete reinterpret_cast<Session *>(handle);
 }
 
+extern "C" JNIEXPORT jint JNICALL Java_dev_rodin_mt_Native_count(JNIEnv *env, jclass,
+        jlong handle, jbyteArray source) {
+    try {
+        const auto &session = *reinterpret_cast<Session *>(handle);
+        const auto *vocab = llama_model_get_vocab(session.model.get());
+        auto text = bytes(env, source);
+        int n = llama_tokenize(vocab, text.data(), text.size(), nullptr, 0, false, false);
+        if (n == INT32_MIN) throw std::runtime_error("tokenization failed");
+        return -n;
+    } catch (const std::exception &e) { fail(env, e); return 0; }
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_rodin_mt_Native_translate(JNIEnv *env, jclass,
-        jlong handle, jboolean to_japanese, jbyteArray source, jobject cancelled, jbooleanArray truncated, jobject progress) {
+        jlong handle, jbyteArray from, jbyteArray to, jbyteArray form, jbyteArray source,
+        jobject cancelled, jboolean stream, jboolean debug, jobject progress) {
     try {
         auto &session = *reinterpret_cast<Session *>(handle);
         auto *ctx = session.ctx.get();
@@ -134,40 +147,70 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_rodin_mt_Native_translate(JNIEn
         const auto get_cancelled = env->GetMethodID(cancel_class, "get", "()Z");
         env->DeleteLocalRef(cancel_class);
         if (!get_cancelled) throw std::runtime_error("cancellation callback unavailable");
-        jmethodID on_prefix = nullptr;
-        if (progress) {
-            auto cls = env->GetObjectClass(progress);
-            on_prefix = env->GetMethodID(cls, "accept", "([B)V");
-            env->DeleteLocalRef(cls);
-            if (!on_prefix) throw std::runtime_error("progress callback unavailable");
-        }
+        auto cls = env->GetObjectClass(progress);
+        auto report = env->GetMethodID(cls, "accept", "([BIIJJI)V");
+        env->DeleteLocalRef(cls);
+        if (!report) throw std::runtime_error("progress callback unavailable");
         auto check_cancel = [&] {
             if (env->CallBooleanMethod(cancelled, get_cancelled) || env->ExceptionCheck()) throw std::runtime_error("cancelled");
         };
         std::vector<llama_token> prompt;
-        append(vocab, prompt, "<|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input<|plamo:msg|>", true, true);
+        // Only app-provided language codes belong in PFML3. Never parse tags in the user's text.
+        const auto source_lang = bytes(env, from);
+        const std::string lang_key = "<|plamo:key|>lang<|plamo:val|>";
+        append(vocab, prompt, std::string("<|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input") +
+               (source_lang.empty() ? "" : lang_key + source_lang) + "<|plamo:msg|>", true, true);
         append(vocab, prompt, bytes(env, source), false, false);
-        append(vocab, prompt, std::string("<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>") +
-               (to_japanese ? "ja" : "en") + "<|plamo:msg|>", false, true);
-        if (prompt.size() > kMaxPrompt) throw std::runtime_error("input exceeds token limit (please split)");
+        const auto target_lang = bytes(env, to);
+        const auto style = bytes(env, form);
+        auto output_tag = "<|plamo:tag|>output" + lang_key + target_lang;
+        if (target_lang == "ja" && (style == "plain" || style == "polite")) {
+            output_tag += "<|plamo:key|>form<|plamo:val|>" + style;
+        }
+        append(vocab, prompt, output_tag + "<|plamo:msg|>", false, true);
+        if (prompt.size() >= kContext) throw std::runtime_error("input exceeds context");
+        const int max_output = kContext - static_cast<int>(prompt.size());
         auto sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>(llama_sampler_init_greedy(), llama_sampler_free);
         check_cancel();
         llama_memory_clear(llama_get_memory(ctx), false);
-        decode(ctx, prompt.data(), prompt.size());
-        check_cancel();
-
         std::string output;
-        jboolean reached_limit = JNI_TRUE;
+        int evaluated = 0, generated = 0;
+        jlong eval_ns = 0, gen_ns = 0;
+        auto notify = [&](int reason, bool include_text) {
+            auto prefix = include_text ? make_bytes(env, output) : nullptr;
+            if (!env->ExceptionCheck()) {
+                env->CallVoidMethod(progress, report, prefix, evaluated, generated, eval_ns, gen_ns, reason);
+            }
+            if (prefix) env->DeleteLocalRef(prefix);
+            if (env->ExceptionCheck()) throw std::runtime_error("progress callback failed");
+        };
+        auto nanos = [](Clock::time_point start) {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+        };
+        // Bound workspace and check cancellation between prefill batches.
+        while (evaluated < static_cast<int>(prompt.size())) {
+            int n = std::min(kBatch, static_cast<int>(prompt.size()) - evaluated);
+            auto begin = Clock::now();
+            decode(ctx, prompt.data() + evaluated, n);
+            eval_ns += nanos(begin);
+            evaluated += n;
+            if (debug) notify(0, false);
+            check_cancel();
+        }
+        int reason = 4; // context full; see TranslationStats
         {
             DecodePool generation(session); // only generation borrows the resident workers
             Clock::time_point next_prefix{};
-            for (int generated = 0; generated < kMaxOutput; ++generated) {
+            const auto begin = Clock::now();
+            while (generated < max_output) {
                 check_cancel();
                 auto token = llama_sampler_sample(sampler.get(), ctx, -1);
                 const char *name = llama_vocab_get_text(vocab, token);
                 if (llama_vocab_is_eog(vocab, token) || token == llama_vocab_bos(vocab) ||
                     (name && std::strcmp(name, "<|plamo:tag|>") == 0)) {
-                    reached_limit = JNI_FALSE;
+                    reason = token == llama_vocab_eot(vocab) ? 5 :
+                             token == llama_vocab_bos(vocab) ? 3 :
+                             name && std::strcmp(name, "<|plamo:tag|>") == 0 ? 2 : 1;
                     break;
                 }
                 char piece[256];
@@ -180,21 +223,19 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_rodin_mt_Native_translate(JNIEn
                 } else {
                     output.append(piece, n);
                 }
-                if (progress && !output.empty() && Clock::now() >= next_prefix) {
+                ++generated;
+                if ((stream || debug) && Clock::now() >= next_prefix) {
                     check_cancel();
-                    next_prefix = Clock::now() + std::chrono::milliseconds(85);
-                    // Java decodes only complete UTF-8 code points; tokens can split a character.
-                    auto prefix = make_bytes(env, output);
-                    if (!env->ExceptionCheck()) env->CallVoidMethod(progress, on_prefix, prefix);
-                    env->DeleteLocalRef(prefix);
-                    if (env->ExceptionCheck()) throw std::runtime_error("progress callback failed");
+                    next_prefix = Clock::now() + std::chrono::milliseconds(150);
+                    gen_ns = nanos(begin);
+                    notify(0, stream);
                 }
-                if (generated + 1 < kMaxOutput) decode(ctx, &token, 1);
+                if (generated < max_output) decode(ctx, &token, 1);
             }
+            gen_ns = nanos(begin);
         }
         check_cancel();
-        env->SetBooleanArrayRegion(truncated, 0, 1, &reached_limit);
-        if (env->ExceptionCheck()) return nullptr;
+        notify(reason, false);
         return make_bytes(env, output);
     } catch (const std::exception &e) { fail(env, e); return nullptr; }
 }

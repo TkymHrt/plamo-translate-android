@@ -2,8 +2,8 @@
 <resources>
     <style name="RodinTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#111A17</item>
-        <item name="android:colorAccent">#A5DDC0</item>
+        <item name="android:windowBackground">#10111A</item>
+        <item name="android:colorAccent">#BBB6FF</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

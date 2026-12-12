@@ -2,7 +2,7 @@
 # Run against an installed debug app+test APK (see docs/testing.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mode=${1:?smoke-device.sh ready|review|missing|invalid|saf|layout|offline|resume|stream OUT [layout-theme]}
+mode=${1:?smoke-device.sh ready|service|languages|all|share|settings|long|review|missing|invalid|saf|layout|offline|resume|stream OUT [layout-theme]}
 out=${2:?output log required}
 ADB=${ADB:-adb}
 export MSYS2_ARG_CONV_EXCL='*'
@@ -12,7 +12,8 @@ before="$out.before.txt"
 "$ADB" shell 'date; getprop ro.build.fingerprint; wm size; wm density; settings get system font_scale; settings get global airplane_mode_on; cmd uimode night; dumpsys window | grep isKeyguardShowing' >"$before"
 ui() { "$ADB" shell am instrument -w -r "$@" "$bench/.UiSmoke"; }
 case "$mode" in
-  ready|invalid|saf|resume|stream) ui -e mode "$mode" >"$out" ;;
+  service) "$ADB" shell am instrument -w -r "$bench/.ServiceSmoke" >"$out" ;;
+  ready|languages|all|share|settings|long|invalid|saf|resume|stream) ui -e mode "$mode" >"$out" ;;
   review|missing) ui -e mode "$mode" -e capture yes >"$out" ;;
   layout)
     theme=${3:?yes for dark / no for light}

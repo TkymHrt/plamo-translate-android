@@ -39,10 +39,6 @@ sign() {
 
 rm -rf "$out/app-classes" "$out/test-classes" "$out/payload" "$out/test-payload" "$out/licenses"
 mkdir -p "$out"/{app-classes,test-classes,payload/lib/arm64-v8a,test-payload,licenses}
-find app/src -name '*.java' -print0 | xargs -0 javac --release 11 -encoding UTF-8 -classpath "$platform" -d "$out/app-classes"
-jar --create --file "$out/app-classes.jar" -C "$out/app-classes" .
-java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$platform" \
-  --output "$out/payload" "$out/app-classes.jar"
 cp "$native" "$out/payload/lib/arm64-v8a/librodinmt.so"
 cp "$llama/LICENSE" "$out/licenses/llama.cpp-LICENSE.txt"
 licenses=("$kleidiai/LICENSES/"*.txt)
@@ -50,7 +46,11 @@ licenses=("$kleidiai/LICENSES/"*.txt)
 for license in "${licenses[@]}"; do cp "$license" "$out/licenses/KleidiAI-$(basename "$license")"; done
 "$tools/aapt2.exe" compile --dir app/res -o "$out/app-res.zip"
 "$tools/aapt2.exe" link "${app_mode[@]}" -I "$platform" --manifest app/AndroidManifest.xml \
-  -A "$out/licenses" -o "$out/rodin-mt-raw.apk" "$out/app-res.zip"
+  --java "$out/generated" -A "$out/licenses" -o "$out/rodin-mt-raw.apk" "$out/app-res.zip"
+find app/src "$out/generated" -name '*.java' -print0 | xargs -0 javac --release 11 -encoding UTF-8 -classpath "$platform" -d "$out/app-classes"
+jar --create --file "$out/app-classes.jar" -C "$out/app-classes" .
+java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 31 --lib "$platform" \
+  --output "$out/payload" "$out/app-classes.jar"
 jar --update --no-manifest --no-compress --file "$out/rodin-mt-raw.apk" -C "$out/payload" .
 sign rodin-mt
 
